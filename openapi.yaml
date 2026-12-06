@@ -5,7 +5,10 @@ info:
   description: >-
     Local synthetic checkout simulator; no live payment processing. Shopper sessions are bound to a registered
     kiosk by a bearer token returned once by POST /sessions. Attendants sign in with a synthetic staff code and PIN;
-    only a staff token at the session's location can resolve an exception.
+    only a staff token at the session's location can resolve an exception. Every route first checks the Host header
+    (DNS-rebinding guard): loopback names (127.0.0.1, localhost, [::1], any port) and SCANGO_ALLOWED_HOSTS are accepted;
+    anything else returns 421 HOST_NOT_ALLOWED with Cache-Control: no-store before routing, rate limiting or body
+    reading. Every route can also return 429 RATE_LIMITED with a Retry-After header (whole seconds).
 servers:
   - url: http://127.0.0.1:5112/api/v1
 security:
@@ -442,6 +445,18 @@ components:
         first used with a different payload.
     InvalidInput:
       description: Invalid barcode, coupon, quantity, or scale input.
+    HostNotAllowed:
+      description: >-
+        HOST_NOT_ALLOWED; the Host header is not loopback or listed in SCANGO_ALLOWED_HOSTS. Returned for any route,
+        before CORS, routing, rate limiting and body reading, with Cache-Control: no-store.
+    RateLimited:
+      description: >-
+        RATE_LIMITED; more than the per-minute limit from one client address. Retry-After gives the whole seconds until
+        the window resets and is listed in Access-Control-Expose-Headers. The kiosk shows model copy (requestsThrottled
+        or requestsThrottledSeconds), never this message.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
   schemas:
     HealthEnvelope:
       type: object

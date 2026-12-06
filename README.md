@@ -14,7 +14,7 @@ Health: http://127.0.0.1:5112/api/v1/health. Direct startup stores data under `d
 
 The API reads its seed/content contract from the adjacent frontend at `../scango-frontend/public/scango-model.json`. Clone both repositories as siblings before starting it; this existing file dependency is not a network integration. Backend configuration is read from process environment variables; creating a .env file alone does not load it.
 
-Known release gaps: Shopper sessions are bound to a registered kiosk by an in-memory bearer token (SCN-01). Only an attendant signed in at the session's location can resolve an exception (SCN-02); identities are synthetic fixture profiles with PINs, not a production identity system. Two Windows backend tests and critical server coverage fail in the baseline. Separate IT fixes do not change this baseline.
+Known release gaps: Shopper sessions are bound to a registered kiosk by an in-memory bearer token (SCN-01). Only an attendant signed in at the session's location can resolve an exception (SCN-02); identities are synthetic fixture profiles with PINs, not a production identity system. The Windows test failures and the critical server coverage gap recorded in the Stage A baseline were fixed in Round C (2026-12-06); the POSIX-only SIGTERM test is skipped on Windows.
 
 The Node.js API owns the checkout state machine, catalog/coupon validation, price and tax calculation, and local SQLite persistence. It is the only database client in the application.
 
@@ -36,7 +36,22 @@ HTTP(S) origins; local defaults are `http://127.0.0.1:5111` and
 settings: 160 requests per minute per client address. `SCANGO_RATE_LIMIT_PER_MINUTE`
 (a whole number from 1 to 100000) overrides it; the frontend E2E harness raises it
 for its isolated in-memory API, which serves the whole browser suite from one
-loopback address. Leave the default for real use.
+loopback address. Leave the default for real use. A rate-limited (429) response carries
+`Retry-After` (whole seconds), which is exposed to the kiosk origin.
+
+DNS-rebinding guard: the first check on every request is the `Host` header. Loopback names
+(`127.0.0.1`, `localhost`, `[::1]`, any port) are accepted; anything else gets
+`421 HOST_NOT_ALLOWED` (`Cache-Control: no-store`) before routing, rate limiting or body reading.
+`SCANGO_ALLOWED_HOSTS` adds names: a comma list of hostnames without ports, schemes or wildcards
+(`*` is rejected). It is validated at startup, and an invalid value stops the process.
+
+Shutdown: `SIGINT` and `SIGTERM` stop the API gracefully. Windows cannot deliver `SIGTERM` to a
+child, so a supervisor that starts the process with an IPC channel can send `{"type":"shutdown"}`
+for the same graceful exit. Production starts have no IPC channel and are unchanged.
+
+Migrations are additive and run on startup. Revision 4 adds one index,
+`checkout_sessions_state_expires_idx`, for the idle-expiry sweep; back up `data/scango.sqlite`
+before the first start on a new build.
 
 ## API contract
 
@@ -65,7 +80,9 @@ npm audit
 
 `npm run test:coverage` enforces 90% statements, branches, functions, and lines,
 plus 95% for the checkout state machine, service, repository, routes, model
-validator, server, and the access, identity and migration modules. Tests use in-memory SQLite and ephemeral ports. Playwright starts a
+validator, server, and the access, identity and migration modules. On Windows the
+POSIX-only SIGTERM shutdown test is skipped; the IPC shutdown test runs everywhere.
+Tests use in-memory SQLite and ephemeral ports. Playwright starts a
 separate in-memory API instance, leaving the default database untouched.
 
 ## Security boundary
