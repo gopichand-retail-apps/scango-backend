@@ -71,3 +71,40 @@ test(
     assert.equal(code, 0);
   },
 );
+
+async function runCliToExit(environment) {
+  const serverPath = fileURLToPath(new URL("./server.mjs", import.meta.url));
+  const child = spawn(process.execPath, [serverPath], {
+    env: { ...process.env, PORT: "0", SCANGO_DB_PATH: ":memory:", ...environment },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const timer = setTimeout(() => child.kill(), 10_000);
+  const [code] = await once(child, "exit");
+  clearTimeout(timer);
+  return { code, stdout, stderr };
+}
+
+test("startup fails fast on invalid host, origin or rate-limit settings", async () => {
+  const cases = [
+    ["SCANGO_ALLOWED_HOSTS", "*"],
+    ["SCANGO_ALLOWED_HOSTS", "kiosk.example:5112"],
+    ["SCANGO_ALLOWED_ORIGINS", "not-an-origin"],
+    ["SCANGO_RATE_LIMIT_PER_MINUTE", "0"],
+  ];
+  for (const [name, value] of cases) {
+    const result = await runCliToExit({ [name]: value });
+    assert.notEqual(result.code, 0, `${name}=${value}`);
+    assert.match(result.stderr, new RegExp(name), `${name}=${value}`);
+    assert.equal(result.stdout.includes("service.started"), false, `${name}=${value} must not start`);
+  }
+});

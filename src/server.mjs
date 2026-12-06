@@ -14,6 +14,10 @@ const idempotencyPattern = /^[a-zA-Z0-9._:-]{1,128}$/;
 const bearerPattern = /^Bearer ([A-Za-z0-9_-]{20,128})$/;
 const kioskIdPattern = /^[a-z0-9-]{1,40}$/;
 const defaultAllowedOrigins = ["http://127.0.0.1:5111", "http://localhost:5111"];
+// DNS-rebinding guard: the Host header must name loopback or an operator-approved name (SCANGO_ALLOWED_HOSTS).
+const loopbackHostnames = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const hostHeaderPattern = /^(?<name>[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?$/i;
+const allowedHostEntryPattern = /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:]+\])$/i;
 const defaultRateLimit = 160;
 const defaultRateWindowMs = 60_000;
 
@@ -178,6 +182,21 @@ async function dispatchRequest(request, url, context, requestId) {
   };
 }
 
+function isHostAllowed(request, allowedHosts) {
+  const match = hostHeaderPattern.exec(request.headers.host ?? "");
+  if (!match) return false;
+  const name = match.groups.name.toLowerCase();
+  return loopbackHostnames.has(name) || allowedHosts.includes(name);
+}
+
+function rejectForeignHost(request, response, requestId, allowedHosts) {
+  if (isHostAllowed(request, allowedHosts)) return;
+  response.setHeader("X-Request-ID", requestId);
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Cache-Control", "no-store");
+  throw new RequestError(421, "HOST_NOT_ALLOWED", "The request Host is not allowed for this API.");
+}
+
 async function handleApiRequest(request, response, context) {
   const startedAt = performance.now();
   const requestId = resolveRequestId(request);
@@ -187,6 +206,8 @@ async function handleApiRequest(request, response, context) {
   let errorCode;
   let routeTemplate = url.pathname;
   try {
+    // First check: before CORS, routing, the rate limiter and any body read.
+    rejectForeignHost(request, response, requestId, context.allowedHosts);
     setResponseHeaders(request, response, context.allowedOrigins, context.model, requestId, traceId);
     if (request.method === "OPTIONS") {
       status = 204;
@@ -232,6 +253,7 @@ export function createApiServer({
   databasePath = "data/scango.sqlite",
   model = loadModel(),
   allowedOrigins = defaultAllowedOrigins,
+  allowedHosts = [],
   rateLimit = defaultRateLimit,
   rateWindowMs = defaultRateWindowMs,
   now = () => new Date(),
@@ -242,7 +264,7 @@ export function createApiServer({
   access.expireOverdue();
   const routes = createRouteRegistry(service, model, access);
   const isRateLimited = createRateLimiter(rateLimit, rateWindowMs);
-  const context = { model, routes, isRateLimited, allowedOrigins, access };
+  const context = { model, routes, isRateLimited, allowedOrigins, allowedHosts, access };
   const server = createServer((request, response) => handleApiRequest(request, response, context));
 
   return {
@@ -299,6 +321,22 @@ export function readAllowedOrigins(value = process.env.SCANGO_ALLOWED_ORIGINS) {
   return [...new Set(origins)];
 }
 
+// Extra Host hostnames (no ports, no wildcards) accepted besides loopback. Unset means loopback only.
+export function readAllowedHosts(value = process.env.SCANGO_ALLOWED_HOSTS) {
+  if (value === undefined) return [];
+  const hosts = value
+    .split(",")
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean);
+  if (!hosts.length) throw new Error("SCANGO_ALLOWED_HOSTS must contain at least one hostname when set.");
+  for (const host of hosts) {
+    if (!allowedHostEntryPattern.test(host)) {
+      throw new Error("SCANGO_ALLOWED_HOSTS must be a comma list of hostnames without ports or wildcards.");
+    }
+  }
+  return [...new Set(hosts)];
+}
+
 // Requests per minute per client address. The default stays 160; an isolated test API serving a whole browser
 // suite from one loopback address may raise it. Bounded so the control cannot be switched off.
 export function readRateLimit(value = process.env.SCANGO_RATE_LIMIT_PER_MINUTE) {
@@ -323,6 +361,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     databasePath: settings.databasePath,
     model: loadModel(),
     allowedOrigins: addLocalE2EOrigin(readAllowedOrigins()),
+    allowedHosts: readAllowedHosts(),
     rateLimit: readRateLimit(),
   });
   const port = settings.port;

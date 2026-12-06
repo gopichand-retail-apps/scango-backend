@@ -32,7 +32,7 @@ test("a request with no method, URL or peer address is answered safely", async (
   const response = stubResponse();
   const done = new Promise((resolveDone) => response.once("done", resolveDone));
 
-  api.server.emit("request", { headers: {}, socket: {} }, response);
+  api.server.emit("request", { headers: { host: "127.0.0.1" }, socket: {} }, response);
   await done;
 
   assert.equal(response.status, 404);
