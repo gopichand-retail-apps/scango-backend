@@ -339,4 +339,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const shutdown = () => api.close().finally(() => process.exit(0));
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  // Windows cannot deliver SIGTERM gracefully. A supervisor that spawned this process with an IPC channel may send
+  // {"type":"shutdown"}. Production starts have no IPC channel, so nothing is registered there.
+  if (process.send) {
+    process.on("message", (message) => {
+      if (message?.type === "shutdown") shutdown();
+    });
+  }
 }

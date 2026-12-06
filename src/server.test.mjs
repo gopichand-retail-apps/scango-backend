@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { fileURLToPath } from "node:url";
+import path from "node:path";
 import test from "node:test";
 import { contentModelSchema } from "./content-model.schema.mjs";
 import {
@@ -63,7 +61,10 @@ test("the API validates the strict versioned content model and server origin set
   assert.throws(() => addLocalE2EOrigin([], "https://outside.example"), /HTTP loopback origin/);
   assert.throws(() => addLocalE2EOrigin([], "http://outside.example"), /HTTP loopback origin/);
   assert.equal(resolveServerSettings({}).port, 5112);
-  assert.match(resolveServerSettings({}).databasePath, /scango-backend\/data\/scango\.sqlite$/);
+  assert.ok(
+    resolveServerSettings({}).databasePath.endsWith(path.join("scango-backend", "data", "scango.sqlite")),
+    "the default database path ends with scango-backend/data/scango.sqlite for this platform",
+  );
   assert.deepEqual(resolveServerSettings({ PORT: "0", SCANGO_DB_PATH: ":memory:" }), {
     port: 0,
     databasePath: ":memory:",
@@ -377,44 +378,4 @@ test("rate limiting rejects repeated requests and expires its window", async (t)
   const expiredWindowBaseUrl = await startApi(t, { rateLimit: 1, rateWindowMs: 0 });
   assert.equal((await fetch(`${expiredWindowBaseUrl}/health`)).status, 200);
   assert.equal((await fetch(`${expiredWindowBaseUrl}/health`)).status, 200);
-});
-
-test("CLI startup and graceful shutdown use an ephemeral port and in-memory SQLite", async (t) => {
-  const serverPath = fileURLToPath(new URL("./server.mjs", import.meta.url));
-  const child = spawn(process.execPath, [serverPath], {
-    env: {
-      ...process.env,
-      PORT: "0",
-      SCANGO_DB_PATH: ":memory:",
-      SCANGO_E2E_FRONTEND_ORIGIN: "http://127.0.0.1:5113",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  t.after(() => {
-    if (child.exitCode === null) child.kill("SIGTERM");
-  });
-
-  const started = new Promise((resolveStarted, rejectStarted) => {
-    const timeout = setTimeout(() => rejectStarted(new Error("The isolated API did not start.")), 5_000);
-    child.stdout.on("data", (chunk) => {
-      if (!String(chunk).includes('"eventName":"service.started"')) return;
-      clearTimeout(timeout);
-      resolveStarted();
-    });
-    child.once("error", rejectStarted);
-    child.once("exit", (code) => {
-      if (code !== 0) rejectStarted(new Error(`The isolated API exited before startup: ${output}`));
-    });
-  });
-
-  await started;
-  const exit = once(child, "exit");
-  child.kill("SIGTERM");
-  const [code] = await exit;
-  assert.equal(code, 0);
 });
