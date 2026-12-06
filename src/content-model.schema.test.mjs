@@ -109,6 +109,15 @@ test("the backend rejects invalid limits, catalog fixtures, coupons, and simulat
   }
 });
 
+test("the model requires the bundled-content fallback copy", () => {
+  for (const key of ["contentFallbackNotice", "contentFallbackRetry"]) {
+    assert.equal(typeof validModel.messages[key], "string", key);
+    const withoutKey = { ...validModel, messages: { ...validModel.messages } };
+    delete withoutKey.messages[key];
+    assert.equal(contentModelSchema.safeParse(withoutKey).success, false, key);
+  }
+});
+
 test("the model carries idle-session timing and rejects a warning longer than the idle window", () => {
   const { sessionIdleSeconds, sessionWarningSeconds } = validModel.data.app;
   const inverted = {
