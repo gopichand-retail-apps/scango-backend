@@ -17,10 +17,10 @@ const defaultAllowedOrigins = ["http://127.0.0.1:5111", "http://localhost:5111"]
 const defaultRateLimit = 160;
 const defaultRateWindowMs = 60_000;
 
-export function loadModel() {
+export function loadModel(sourcePath = modelPath) {
   let sourceText;
   try {
-    sourceText = readFileSync(modelPath, "utf8");
+    sourceText = readFileSync(sourcePath, "utf8");
   } catch {
     throw new Error("The ScanGo content model is unavailable or invalid.");
   }
