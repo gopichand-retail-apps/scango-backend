@@ -134,6 +134,8 @@ const requiredTextMessages = [
   "retryConfirmation",
   "contentFallbackNotice",
   "contentFallbackRetry",
+  "requestsThrottled",
+  "requestsThrottledSeconds",
 ];
 const requiredMessageGroups = {
   categories: ["produce", "bakery", "dairy", "pantry", "floral"],

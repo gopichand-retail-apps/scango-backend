@@ -117,8 +117,13 @@ test("the unused kiosk keys are gone from the model and rejected as unknown", ()
   }
 });
 
-test("the model requires the bundled-content fallback copy", () => {
-  for (const key of ["contentFallbackNotice", "contentFallbackRetry"]) {
+test("the model requires the bundled-content fallback and throttle copy", () => {
+  for (const key of [
+    "contentFallbackNotice",
+    "contentFallbackRetry",
+    "requestsThrottled",
+    "requestsThrottledSeconds",
+  ]) {
     assert.equal(typeof validModel.messages[key], "string", key);
     const withoutKey = { ...validModel, messages: { ...validModel.messages } };
     delete withoutKey.messages[key];

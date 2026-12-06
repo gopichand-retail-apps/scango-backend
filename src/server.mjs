@@ -44,10 +44,11 @@ export function parseModelText(sourceText) {
 }
 
 class RequestError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, headers = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    this.headers = headers;
   }
 }
 
@@ -69,16 +70,17 @@ function getTraceIds(request) {
   };
 }
 
+// Returns 0 when the request is allowed, otherwise the whole seconds until the current window resets (at least 1).
 function createRateLimiter(maximum, windowMs) {
   const windows = new Map();
-  return function isLimited(key, now = Date.now()) {
+  return function retryAfterSeconds(key, now = Date.now()) {
     const current = windows.get(key);
     if (!current || now >= current.resetAt) {
       windows.set(key, { count: 1, resetAt: now + windowMs });
-      return false;
+      return 0;
     }
     current.count += 1;
-    return current.count > maximum;
+    return current.count > maximum ? Math.max(1, Math.ceil((current.resetAt - now) / 1000)) : 0;
   };
 }
 
@@ -152,13 +154,16 @@ function setResponseHeaders(request, response, allowedOrigins, model, requestId,
     "Access-Control-Allow-Headers",
     "Content-Type, Idempotency-Key, Traceparent, Authorization, X-Kiosk-Id, X-Request-ID",
   );
-  response.setHeader("Access-Control-Expose-Headers", "X-Request-ID, X-Trace-ID");
+  response.setHeader("Access-Control-Expose-Headers", "X-Request-ID, X-Trace-ID, Retry-After");
 }
 
 async function dispatchRequest(request, url, context, requestId) {
-  const { routes, model, isRateLimited } = context;
-  if (isRateLimited(request.socket.remoteAddress ?? "local")) {
-    throw new RequestError(429, "RATE_LIMITED", model.messages.errors.rateLimited);
+  const { routes, model, retryAfterSeconds } = context;
+  const waitSeconds = retryAfterSeconds(request.socket.remoteAddress ?? "local");
+  if (waitSeconds) {
+    throw new RequestError(429, "RATE_LIMITED", model.messages.errors.rateLimited, {
+      "Retry-After": String(waitSeconds),
+    });
   }
   const resolved = resolveRoute(request.method ?? "GET", url.pathname, routes);
   if (!resolved) {
@@ -197,6 +202,20 @@ function rejectForeignHost(request, response, requestId, allowedHosts) {
   throw new RequestError(421, "HOST_NOT_ALLOWED", "The request Host is not allowed for this API.");
 }
 
+function sendError(response, error, model, requestId) {
+  const status = Number.isInteger(error.status) ? error.status : 500;
+  const errorCode = error.code ?? "INTERNAL_ERROR";
+  for (const [name, value] of Object.entries(error instanceof RequestError ? error.headers : {})) {
+    response.setHeader(name, value);
+  }
+  const message =
+    error instanceof CheckoutError || error instanceof RequestError ? error.message : model.messages.errors.server;
+  sendJson(response, status, {
+    error: { code: errorCode, message, requestId, ...(error instanceof CheckoutError ? error.details : {}) },
+  });
+  return { status, errorCode };
+}
+
 async function handleApiRequest(request, response, context) {
   const startedAt = performance.now();
   const requestId = resolveRequestId(request);
@@ -220,15 +239,7 @@ async function handleApiRequest(request, response, context) {
     routeTemplate = result.routeTemplate;
     sendJson(response, status, { data: result.data });
   } catch (error) {
-    status = Number.isInteger(error.status) ? error.status : 500;
-    errorCode = error.code ?? "INTERNAL_ERROR";
-    const message =
-      error instanceof CheckoutError || error instanceof RequestError
-        ? error.message
-        : context.model.messages.errors.server;
-    sendJson(response, status, {
-      error: { code: errorCode, message, requestId, ...(error instanceof CheckoutError ? error.details : {}) },
-    });
+    ({ status, errorCode } = sendError(response, error, context.model, requestId));
   } finally {
     writeLog({
       level: status >= 500 ? "ERROR" : status >= 400 ? "WARN" : "INFO",
@@ -263,8 +274,8 @@ export function createApiServer({
   const access = createAccessService({ repository, model, now });
   access.expireOverdue();
   const routes = createRouteRegistry(service, model, access);
-  const isRateLimited = createRateLimiter(rateLimit, rateWindowMs);
-  const context = { model, routes, isRateLimited, allowedOrigins, allowedHosts, access };
+  const retryAfterSeconds = createRateLimiter(rateLimit, rateWindowMs);
+  const context = { model, routes, retryAfterSeconds, allowedOrigins, allowedHosts, access };
   const server = createServer((request, response) => handleApiRequest(request, response, context));
 
   return {
