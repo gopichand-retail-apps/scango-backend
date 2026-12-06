@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { overdueSessionsSql } from "./access.repository.mjs";
 import { checkoutSchema } from "./checkout.schema.mjs";
+import { createTempDatabase } from "../test-support/api-client.mjs";
 import { migrate, SCHEMA_REVISION } from "./migrations.mjs";
 
 function columns(database, table) {
@@ -23,10 +25,10 @@ test("migrate upgrades a database built from the original schema and is idempote
 
   const revisions = database.prepare("SELECT revision FROM schema_revision").all();
   const legacy = database.prepare("SELECT state, token_digest, version, kiosk_id FROM checkout_sessions").get();
-  assert.equal(SCHEMA_REVISION, 3);
+  assert.equal(SCHEMA_REVISION, 4);
   assert.deepEqual(
     revisions.map((row) => row.revision),
-    [2, 3],
+    [2, 3, 4],
   );
   assert.deepEqual({ ...legacy }, { state: "scanning", token_digest: null, version: 0, kiosk_id: null });
   assert.deepEqual(
@@ -69,5 +71,69 @@ test("migrate records the current revision on a freshly created database", () =>
     database.prepare("SELECT MAX(revision) AS revision FROM schema_revision").get().revision,
     SCHEMA_REVISION,
   );
+  database.close();
+});
+
+test("revision 4 only adds the expiry index: an upgrade from a revision 3 file keeps every row", () => {
+  const path = createTempDatabase();
+  const seeded = new DatabaseSync(path);
+  seeded.exec(checkoutSchema);
+  migrate(seeded);
+  // A revision 3 file is a revision 4 file without the index and its schema_revision row.
+  seeded.exec("DROP INDEX checkout_sessions_state_expires_idx");
+  seeded.exec("DELETE FROM schema_revision WHERE revision = 4");
+  const insert = seeded.prepare(
+    "INSERT INTO checkout_sessions (id, state, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (let index = 0; index < 5; index += 1) {
+    insert.run(
+      `session-${index}`,
+      "scanning",
+      "2026-11-01T00:00:00.000Z",
+      "2026-11-01T00:00:00.000Z",
+      "2026-11-01T00:03:00.000Z",
+    );
+  }
+  seeded.prepare("INSERT INTO kiosks (id, business_id, location_id) VALUES ('kiosk-x', 'b', 'l')").run();
+  const before = {
+    sessions: seeded.prepare("SELECT COUNT(*) AS n FROM checkout_sessions").get().n,
+    kiosks: seeded.prepare("SELECT COUNT(*) AS n FROM kiosks").get().n,
+  };
+  seeded.close();
+
+  const upgraded = new DatabaseSync(path);
+  migrate(upgraded);
+  const after = {
+    sessions: upgraded.prepare("SELECT COUNT(*) AS n FROM checkout_sessions").get().n,
+    kiosks: upgraded.prepare("SELECT COUNT(*) AS n FROM kiosks").get().n,
+  };
+  const indexes = upgraded
+    .prepare("PRAGMA index_list(checkout_sessions)")
+    .all()
+    .map((row) => row.name);
+  const revisions = upgraded.prepare("SELECT revision FROM schema_revision ORDER BY revision").all();
+
+  assert.deepEqual(after, before);
+  assert.equal(indexes.includes("checkout_sessions_state_expires_idx"), true);
+  assert.deepEqual(
+    revisions.map((row) => row.revision),
+    [2, 3, 4],
+  );
+  upgraded.close();
+});
+
+test("the expiry sweep query uses the state and expiry index", () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(checkoutSchema);
+  migrate(database);
+
+  const plan = database
+    .prepare(`EXPLAIN QUERY PLAN ${overdueSessionsSql}`)
+    .all("2026-11-01T00:00:00.000Z")
+    .map((row) => row.detail)
+    .join("\n");
+
+  assert.match(plan, /USING (COVERING )?INDEX checkout_sessions_state_expires_idx/);
+  assert.doesNotMatch(plan, /SCAN checkout_sessions/);
   database.close();
 });
