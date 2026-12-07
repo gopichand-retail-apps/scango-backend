@@ -17,8 +17,8 @@
     "format:check": "prettier --check \"src/**/*.mjs\" \"scripts/**/*.mjs\" \"test-support/**/*.mjs\" \"*.mjs\" \"*.yaml\""
   },
   "overrides": {
-    "glob": "14.0.2",
-    "minimatch": "11.0.1"
+    "glob": "14.0.7",
+    "minimatch": "11.0.10"
   },
   "dependencies": {
     "zod": "^4.6.7"

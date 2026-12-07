@@ -78,6 +78,7 @@ npm run check
 npm audit
 ```
 
+CI runs `npm audit` after `npm ci` and checks both production and development dependencies.
 `npm run test:coverage` enforces 90% statements, branches, functions, and lines,
 plus 95% for the checkout state machine, service, repository, routes, model
 validator, server, and the access, identity and migration modules. On Windows the
