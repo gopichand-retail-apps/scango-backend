@@ -490,3 +490,7 @@ The repository is the intended adapter boundary for a future PostgreSQL deployme
 Start with [README.md](../README.md) and this guide. The companion repository is [scango-frontend](https://github.com/gopichand-retail-apps/scango-frontend); clone the pair as siblings when using the existing local integration/model contract. This guide is inside the current repository and does not depend on a parent-folder architecture file to exist.
 
 Update this guide when owned source, routes, persistence, identity, UI states, egress, or deployment behavior changes. Coordinate public contract changes with the companion repository and tests. Preserve existing data, run isolated checks with synthetic records, record failures, and review release and infrastructure changes before publication.
+
+## Receipt number allocation
+
+The UTC date and six-hex session suffix can collide. The existing SQLite transaction now tries up to 64 consecutive six-hex values, wrapping at the six-digit boundary. Only a receipt-number conflict advances the candidate. Exhaustion rolls back without altering a paid session.

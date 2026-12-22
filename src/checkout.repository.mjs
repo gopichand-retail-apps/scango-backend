@@ -368,19 +368,25 @@ export function createCheckoutRepository({ databasePath, model, identity = loadI
     },
     createReceipt: ({ sessionId, receiptNumber, totals, tenderMethod, items, now }) => {
       const receiptId = randomUUID();
-      database
-        .prepare(
-          `
+      const insert = database.prepare(
+        `
         INSERT INTO receipts
           (id, session_id, receipt_number, subtotal_cents, discount_cents, tax_cents,
            total_cents, tender_method, items_json, issued_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(receipt_number) DO NOTHING
       `,
-        )
-        .run(
+      );
+      // Preserve the original six-hex suffix when free. Only a number conflict can
+      // return zero changes. All other constraints abort the enclosing transaction.
+      const prefix = receiptNumber.slice(0, -6);
+      const start = Number.parseInt(receiptNumber.slice(-6), 16);
+      for (let offset = 0; offset < 64; offset++) {
+        const suffix = ((start + offset) % 0x1000000).toString(16).padStart(6, "0").toUpperCase();
+        const result = insert.run(
           receiptId,
           sessionId,
-          receiptNumber,
+          prefix + suffix,
           totals.subtotalCents,
           totals.discountCents,
           totals.taxCents,
@@ -389,6 +395,9 @@ export function createCheckoutRepository({ databasePath, model, identity = loadI
           JSON.stringify(items),
           now,
         );
+        if (result.changes === 1) return;
+      }
+      throw new Error("Receipt number allocation exhausted");
     },
   };
 }

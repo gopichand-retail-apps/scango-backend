@@ -315,3 +315,51 @@ test("tender enums, receipt requirements, receipt replay, and reset replay are e
   const resetReplay = service.resetSession(session.id, "second-reset");
   assert.deepEqual(resetReplay, reset);
 });
+
+test("same UTC day and UUID suffix still yield distinct atomic receipts", (t) => {
+  const { repository, model } = createCheckout(t);
+  const now = () => new Date("2026-11-20T12:00:00Z");
+  const service = createCheckoutService({ repository, model, now });
+  const kiosk = repository.access.getKiosk("kiosk-01");
+  const tender = t.mock.method(repository, "recordTender");
+  const numbers = new Set();
+  for (const prefix of ["11111111", "22222222"]) {
+    const id = prefix + "-beef-4abc-a123-123456abcdef";
+    repository.createSession(id, "scanning", now().toISOString(), {
+      businessId: kiosk.businessId,
+      locationId: kiosk.locationId,
+      kioskId: kiosk.id,
+    });
+    service.scan(id, "QS-BRD-031", "barcode", "scan-bread");
+    service.prepareCheckout(id, "prepare-session");
+    assert.throws(() => service.issueReceipt(id, "unpaid-receipt"), CheckoutError);
+    service.simulateTender(id, "simulated_card", "approve", "only-tender");
+    const receipt = service.issueReceipt(id, "first-receipt");
+    assert.equal(receipt.totalCents, 594);
+    assert.equal(receipt.sessionId, id);
+    assert.match(receipt.receiptNumber, /^QS-20261120-[0-9A-F]{6}$/);
+    numbers.add(receipt.receiptNumber);
+    const state = repository.getSession(id);
+    for (const key of ["first-receipt", "new-receipt"]) assert.deepEqual(service.issueReceipt(id, key), receipt);
+    assert.deepEqual(service.getReceipt(id), receipt);
+    assert.deepEqual(repository.getSession(id), state);
+  }
+  assert.equal(numbers.size, 2);
+  assert.equal(tender.mock.callCount(), 2);
+});
+
+test("receipt state update errors roll back the insert and remain retryable", (t) => {
+  const { repository, service } = createCheckout(t);
+  const { id } = startSession(service);
+  service.scan(id, "QS-BRD-031", "barcode", "bread-code");
+  service.prepareCheckout(id, "prepare-session");
+  service.simulateTender(id, "simulated_card", "approve", "only-tender");
+  const failure = t.mock.method(repository, "updateSession", () => {
+    throw new Error("Synthetic storage failure");
+  });
+  assert.throws(() => service.issueReceipt(id, "issue-receipt"), /Synthetic storage failure/);
+  assert.ok(!repository.getReceipt(id));
+  assert.equal(repository.getSession(id).state, "paid");
+  failure.mock.restore();
+  assert.equal(service.issueReceipt(id, "issue-receipt").totalCents, 594);
+});
