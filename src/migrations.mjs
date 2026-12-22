@@ -1,4 +1,4 @@
-export const SCHEMA_REVISION = 3;
+export const SCHEMA_REVISION = 4;
 
 // Additive steps only: old code ignores the extra columns and tables, so rollback is "stop using the new build".
 const steps = [
@@ -60,6 +60,16 @@ const steps = [
           expires_at TEXT NOT NULL,
           created_at TEXT NOT NULL
         );
+      `);
+    },
+  },
+  {
+    revision: 4,
+    apply(database) {
+      // Index only, no data change. Serves the idle-expiry sweep run at startup (expireOverdue).
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS checkout_sessions_state_expires_idx
+          ON checkout_sessions(state, expires_at);
       `);
     },
   },

@@ -5,6 +5,10 @@ import { transaction } from "./sqlite-transaction.mjs";
 const openStates =
   "('scanning', 'weight_check_pending', 'attention_required', 'ready_to_pay', 'paid', 'receipt_issued')";
 
+// Served by checkout_sessions_state_expires_idx (migration revision 4).
+export const overdueSessionsSql = `SELECT id FROM checkout_sessions
+             WHERE expires_at IS NOT NULL AND expires_at <= ? AND state IN ${openStates}`;
+
 export function createAccessRepository(database) {
   function recordAudit(entry, extra = {}) {
     const { at, actorType, actorId = null, action, sessionId = null, locationId = null, result } = entry;
@@ -145,12 +149,7 @@ export function createAccessRepository(database) {
     },
     expireOverdue({ now, requestId }) {
       return transaction(database, () => {
-        const overdue = database
-          .prepare(
-            `SELECT id FROM checkout_sessions
-             WHERE expires_at IS NOT NULL AND expires_at <= ? AND state IN ${openStates}`,
-          )
-          .all(now);
+        const overdue = database.prepare(overdueSessionsSql).all(now);
         return overdue.filter((row) => expireSessionRow({ sessionId: row.id, now, requestId })).length;
       });
     },

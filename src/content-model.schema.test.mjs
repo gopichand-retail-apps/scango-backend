@@ -109,6 +109,28 @@ test("the backend rejects invalid limits, catalog fixtures, coupons, and simulat
   }
 });
 
+test("the unused kiosk keys are gone from the model and rejected as unknown", () => {
+  for (const key of ["approveWeight", "removeLastScanned", "attendantDescription", "attendantTitle"]) {
+    assert.equal(Object.hasOwn(validModel.messages, key), false, key);
+    const withRemovedKey = { ...validModel, messages: { ...validModel.messages, [key]: "Removed copy" } };
+    assert.equal(contentModelSchema.safeParse(withRemovedKey).success, false, key);
+  }
+});
+
+test("the model requires the bundled-content fallback and throttle copy", () => {
+  for (const key of [
+    "contentFallbackNotice",
+    "contentFallbackRetry",
+    "requestsThrottled",
+    "requestsThrottledSeconds",
+  ]) {
+    assert.equal(typeof validModel.messages[key], "string", key);
+    const withoutKey = { ...validModel, messages: { ...validModel.messages } };
+    delete withoutKey.messages[key];
+    assert.equal(contentModelSchema.safeParse(withoutKey).success, false, key);
+  }
+});
+
 test("the model carries idle-session timing and rejects a warning longer than the idle window", () => {
   const { sessionIdleSeconds, sessionWarningSeconds } = validModel.data.app;
   const inverted = {

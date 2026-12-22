@@ -48,10 +48,6 @@ const requiredTextMessages = [
   "confirmWeight",
   "weightPassed",
   "weightMismatch",
-  "attendantTitle",
-  "attendantDescription",
-  "approveWeight",
-  "removeLastScanned",
   "paymentTitle",
   "paymentDisclaimer",
   "tenderMethod",
@@ -136,6 +132,10 @@ const requiredTextMessages = [
   "awaitingConfirmationTitle",
   "awaitingConfirmationDescription",
   "retryConfirmation",
+  "contentFallbackNotice",
+  "contentFallbackRetry",
+  "requestsThrottled",
+  "requestsThrottledSeconds",
 ];
 const requiredMessageGroups = {
   categories: ["produce", "bakery", "dairy", "pantry", "floral"],
